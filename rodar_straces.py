@@ -3,6 +3,7 @@ python rodar_straces.py [--cargas 0 1 100 1000] [--rep 3] [--completo] [--retrei
 Saída: straces/<modelo>_<carga>_r<rep>.txt  +  straces/resumo.csv"""
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -39,7 +40,7 @@ def resumir(arquivo):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cargas", type=int, nargs="+", default=[0, 1, 100, 1000])
+    ap.add_argument("--cargas", type=int, nargs="+", default=[0, 1, 10, 100, 1000])
     ap.add_argument("--rep", type=int, default=3)
     ap.add_argument("--saida", default="straces")
     ap.add_argument("--completo", default="straces_completos", help="pasta dos traces completos .txt ('' = não gerar)")
@@ -51,13 +52,19 @@ def main():
     garantir_modelos(a.retreinar)
     os.makedirs(a.saida, exist_ok=True)
 
-    linhas = []
+    subprocess.run([sys.executable, "inferir.py", "nn", "1"], check=True, stdout=subprocess.DEVNULL)  # aquecimento (cache de disco)
+    linhas, metricas = [], []
+
     for rep in range(1, a.rep + 1):
         for modelo in ARQUIVOS:
             for n in a.cargas:
                 base = f"{a.saida}/{modelo}_{n}_r{rep}"
                 cmd = [sys.executable, "inferir.py", modelo, str(n)] # manda inferir os modelos
                 print(f"[rep {rep}] {modelo} carga={n}", flush=True)
+                
+                saida_m = subprocess.run(cmd + ["--metricas"], check=True, stdout=subprocess.PIPE, text=True).stdout
+                metricas.append(json.loads(saida_m.split("METRICAS ")[1].splitlines()[0]) | {"rep": rep})
+                
                 subprocess.run(["strace", "-f", "-c", "-o", f"{base}.txt"] + cmd,
                                check=True, stdout=subprocess.DEVNULL) # salva o resumo das syscalls
                 if a.completo:
@@ -73,6 +80,13 @@ def main():
     print("\nMedia das repeticoes:")
     print(media.to_string())
     print(f"\nResumo salvo em {a.saida}/resumo.csv")
+    
+    os.makedirs("resultados", exist_ok=True)
+    dm = pd.DataFrame(metricas)
+    dm.to_csv("resultados/metricas_inferencia.csv", index=False)
+    print("\nMétricas de inferência (média das repetições):")
+    print(dm.drop(columns="rep").groupby(["modelo", "carga"]).mean().round(2).to_string())
+    print("\nSalvo em resultados/metricas_inferencia.csv")
 
 if __name__ == "__main__":
     main()
