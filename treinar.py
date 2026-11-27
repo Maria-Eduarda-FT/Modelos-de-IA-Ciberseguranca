@@ -8,6 +8,7 @@ from sklearn.model_selection import GridSearchCV, cross_val_score, train_test_sp
 from sklearn.naive_bayes import GaussianNB
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
+import roc_auc_score
 
 PASTA = "modelos_ransomware"
 SEED = 42
@@ -55,6 +56,40 @@ def treinar_rede(X, y):
         ReduceLROnPlateau(monitor="val_loss", factor=0.5, patience=10, min_lr=0.0001)])
     return modelo
 
+def avaliar(dt, nb, nn, X_te, Xs_te, y_te):
+    """Métricas preditivas -> resultados/metricas_preditivas.csv, predicoes.csv, hiperparametros.csv"""
+    prob = {"Árvore": dt.predict_proba(X_te)[:, 1], "Naive Bayes": nb.predict_proba(Xs_te)[:, 1],
+            "Rede Neural": nn.predict(Xs_te, verbose=0).ravel()}
+    pred = {"Árvore": dt.predict(X_te), "Naive Bayes": nb.predict(Xs_te),
+            "Rede Neural": (prob["Rede Neural"] > 0.5).astype(int)}
+    linhas = []
+    for nome, p in pred.items():
+        tn, fp, fn, tp = confusion_matrix(y_te, p).ravel()
+        linhas.append(dict(modelo=nome, acuracia=accuracy_score(y_te, p), precisao=precision_score(y_te, p),
+                           recall=recall_score(y_te, p), f1=f1_score(y_te, p),
+                           roc_auc=roc_auc_score(y_te, prob[nome]), tn=tn, fp=fp, fn=fn, tp=tp))
+    os.makedirs("resultados", exist_ok=True)
+    met = pd.DataFrame(linhas)
+    met.to_csv("resultados/metricas_preditivas.csv", index=False)
+    pd.DataFrame({"y": y_te, "prob_dt": prob["Árvore"], "prob_nb": prob["Naive Bayes"],
+                  "prob_nn": prob["Rede Neural"], "pred_dt": pred["Árvore"], "pred_nb": pred["Naive Bayes"],
+                  "pred_nn": pred["Rede Neural"]}).to_csv("resultados/predicoes.csv", index=False)
+    hp = {f"dt_{k}": v for k, v in dt.get_params().items()
+          if k in ("max_depth", "min_samples_split", "min_samples_leaf", "max_features")}
+    hp |= {"nb_var_smoothing": nb.var_smoothing, "nn_parametros": nn.count_params()}
+    pd.Series(hp, name="valor").to_csv("resultados/hiperparametros.csv")
+    print("\nResultado no conjunto de teste (classe positiva = Ransomware):")
+    print(met.round(4).to_string(index=False))
+
+def avaliar_salvos(pasta=PASTA):
+    """Reavalia os modelos já salvos, sem retreinar"""
+    from tensorflow import keras
+    t = np.load(f"{pasta}/teste.npz")
+    X, y = t["X"], t["y"]
+    Xs = joblib.load(f"{pasta}/scaler.joblib").transform(X)
+    avaliar(joblib.load(f"{pasta}/arvore_decisao.joblib"), joblib.load(f"{pasta}/naive_bayes.joblib"),
+            keras.models.load_model(f"{pasta}/rede_neural.keras"), X, Xs, y)
+
 def treinar(pasta=PASTA):
     X_tr, X_te, y_tr, y_te = carregar()
     scaler = StandardScaler().fit(X_tr)
@@ -72,12 +107,9 @@ def treinar(pasta=PASTA):
     joblib.dump(scaler, f"{pasta}/scaler.joblib")
     np.savez(f"{pasta}/teste.npz", X=X_te, y=y_te)  # conjunto de teste (sem normalizar)
 
-    previsoes = {"Árvore": dt.predict(X_te), "Naive Bayes": nb.predict(Xs_te),
-                 "Rede Neural": (nn.predict(Xs_te, verbose=0) > 0.5).astype(int).ravel()}
-    print("\nResultado no conjunto de teste:")
-    for nome, p in previsoes.items():
-        print(f"  {nome:<12} acurácia={accuracy_score(y_te, p):.4f}  F1={f1_score(y_te, p):.4f}")
+    avaliar(dt, nb, nn, X_te, Xs_te, y_te)
     print(f"Modelos salvos em {pasta}/")
 
 if __name__ == "__main__":
-    treinar()
+    import sys
+    avaliar_salvos() if "--avaliar" in sys.argv else treinar()

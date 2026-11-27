@@ -100,18 +100,9 @@ def treinar():
     joblib.dump(scaler, f"{PASTA}/scaler.joblib")
     np.savez(f"{PASTA}/teste.npz", X=X_te, y=y_te)
 
-    previsoes = {"Árvore": dt.predict(X_te), "Naive Bayes": nb.predict(Xs_te),
-                 "Rede Neural": (nn.predict(Xs_te, verbose=0) > 0.5).astype(int).ravel()}
-    linhas = []
-    for nome, p in previsoes.items():
-        tn, fp, fn, tp = confusion_matrix(y_te, p).ravel()
-        linhas.append(dict(modelo=nome, acuracia=accuracy_score(y_te, p), precisao=precision_score(y_te, p),
-                           recall=recall_score(y_te, p), f1=f1_score(y_te, p), tn=tn, fp=fp, fn=fn, tp=tp))
-    os.makedirs("resultados", exist_ok=True)
-    met = pd.DataFrame(linhas)
-    met.to_csv("resultados/metricas_preditivas.csv", index=False)
-    print("\nResultado no conjunto de teste (classe positiva = Ransomware):")
-    print(met.round(4).to_string(index=False))
+    from treinar import avaliar
+    avaliar(dt, nb, nn, X_te, Xs_te, y_te)
+    
     print(f"Modelos salvos em {PASTA}/")
 
 
