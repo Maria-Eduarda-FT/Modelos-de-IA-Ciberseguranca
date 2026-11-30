@@ -1,0 +1,7 @@
+,valor
+dt_max_depth,5.0
+dt_max_features,
+dt_min_samples_leaf,2.0
+dt_min_samples_split,2.0
+nb_var_smoothing,1e-09
+nn_parametros,15745.0
